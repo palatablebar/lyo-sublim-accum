@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lyo-sublim-accum"
+version = "1.0.0"
+description = "Batch-invariant shelf sublimation rate micro-batch gradient accumulation and cake collapse gating for vacuum freeze dryers."
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+lyo-sublim = "lyo_sublim_accum.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
