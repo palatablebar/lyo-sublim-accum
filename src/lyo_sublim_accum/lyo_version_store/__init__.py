@@ -5,6 +5,7 @@ from .models import (
     OptimisticLockConflictError,
     ProgramVersionNotFoundError,
     RollbackReceipt,
+    ShadowTransitionReceipt,
     ShelfCommitRecord,
     SublimCheckpointRecord,
 )
@@ -17,5 +18,6 @@ __all__ = [
     "ShelfCommitRecord",
     "SublimCheckpointRecord",
     "RollbackReceipt",
+    "ShadowTransitionReceipt",
     "LyoVersionStoreService",
 ]

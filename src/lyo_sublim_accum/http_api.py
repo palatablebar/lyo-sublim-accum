@@ -15,6 +15,7 @@ from .lyo_version_store.models import (
     ProgramVersionNotFoundError,
 )
 from .shelf_ramp_step.models import StaleGenerationError
+from .shadow_release.models import ShadowPromotionNotReadyError, ShadowTrialStateError
 from .vial_shelf_intake.models import VialShelfSample
 
 
@@ -43,6 +44,31 @@ class LyoHttpRouter:
             "method": "POST",
             "path": "/api/v1/lyo/rollback",
             "summary": "Switch or atomically roll back lyophilization program version",
+        },
+        {
+            "method": "POST",
+            "path": "/api/v1/lyo/shadow/start",
+            "summary": "Start an isolated online shadow trial of another program version",
+        },
+        {
+            "method": "GET",
+            "path": "/api/v1/lyo/shadow",
+            "summary": "Inspect the live shadow trial, evidence, and last promotion verdict",
+        },
+        {
+            "method": "GET",
+            "path": "/api/v1/lyo/shadow/decision",
+            "summary": "Compute the system collapse/deviation promotion verdict without acting",
+        },
+        {
+            "method": "POST",
+            "path": "/api/v1/lyo/shadow/promote",
+            "summary": "Promote the trial to production only when the system verdict allows",
+        },
+        {
+            "method": "POST",
+            "path": "/api/v1/lyo/shadow/abort",
+            "summary": "Abort the shadow trial while leaving production untouched",
         },
     )
 
@@ -136,6 +162,47 @@ class LyoHttpRouter:
                 )
                 return int(HTTPStatus.OK), result
 
+            if verb == "POST" and path == "/api/v1/lyo/shadow/start":
+                body = self._parse_json_body(raw_body)
+                if "trial_program_version" not in body:
+                    raise ValueError("field 'trial_program_version' is required")
+                trial_program_version = str(body["trial_program_version"])
+                trial_key = str(body["trial_key"])
+                expected_epoch = (
+                    int(body["expected_epoch"]) if body.get("expected_epoch") is not None else None
+                )
+                policy_raw = body.get("policy")
+                if policy_raw is not None and not isinstance(policy_raw, dict):
+                    raise ValueError("field 'policy' must be an object when provided")
+                result = self._engine.start_shadow_trial(
+                    trial_program_version=trial_program_version,
+                    trial_key=trial_key,
+                    expected_epoch=expected_epoch,
+                    policy=policy_raw,
+                )
+                return int(HTTPStatus.CREATED), result
+
+            if verb == "GET" and path == "/api/v1/lyo/shadow":
+                return int(HTTPStatus.OK), self._engine.get_shadow_status()
+
+            if verb == "GET" and path == "/api/v1/lyo/shadow/decision":
+                return int(HTTPStatus.OK), self._engine.evaluate_shadow_decision()
+
+            if verb == "POST" and path == "/api/v1/lyo/shadow/promote":
+                body = self._parse_json_body(raw_body)
+                expected_epoch_raw = body.get("expected_epoch")
+                expected_epoch = int(expected_epoch_raw) if expected_epoch_raw is not None else None
+                return int(HTTPStatus.OK), self._engine.promote_shadow_trial(expected_epoch=expected_epoch)
+
+            if verb == "POST" and path == "/api/v1/lyo/shadow/abort":
+                body = self._parse_json_body(raw_body)
+                expected_epoch_raw = body.get("expected_epoch")
+                expected_epoch = int(expected_epoch_raw) if expected_epoch_raw is not None else None
+                reason = str(body.get("reason", "api_abort"))
+                return int(HTTPStatus.OK), self._engine.abort_shadow_trial(
+                    reason=reason, expected_epoch=expected_epoch
+                )
+
             return (
                 int(HTTPStatus.NOT_FOUND),
                 {"error": "route_not_found", "method": verb, "path": path},
@@ -145,6 +212,14 @@ class LyoHttpRouter:
             if isinstance(exc, ProgramVersionNotFoundError):
                 return int(HTTPStatus.NOT_FOUND), {"error": "program_not_found", "detail": str(exc)}
             return int(HTTPStatus.BAD_REQUEST), {"error": "bad_request", "detail": str(exc)}
+        except ShadowPromotionNotReadyError as exc:
+            return int(HTTPStatus.CONFLICT), {
+                "error": "promotion_not_ready",
+                "detail": str(exc),
+                "decision": self._engine.evaluate_shadow_decision().get("decision"),
+            }
+        except ShadowTrialStateError as exc:
+            return int(HTTPStatus.CONFLICT), {"error": "shadow_state_conflict", "detail": str(exc)}
         except (OptimisticLockConflictError, StaleGenerationError, VersionMismatchError) as exc:
             return int(HTTPStatus.CONFLICT), {"error": "state_conflict", "detail": str(exc)}
 

@@ -40,6 +40,15 @@ def build_parser() -> argparse.ArgumentParser:
     fault_cmd.add_argument("--seed", type=int, default=9912, help="Deterministic RNG seed.")
     fault_cmd.add_argument("--db-path", type=str, default=":memory:", help="SQLite database path.")
 
+    shadow_cmd = sub.add_parser(
+        "shadow-replay",
+        help="Replay an online shadow program trial through system promotion/abort.",
+    )
+    shadow_cmd.add_argument("--batches", type=int, default=8, help="Number of in-production batches.")
+    shadow_cmd.add_argument("--samples", type=int, default=8, help="Samples per batch.")
+    shadow_cmd.add_argument("--seed", type=int, default=9912, help="Deterministic RNG seed.")
+    shadow_cmd.add_argument("--db-path", type=str, default=":memory:", help="SQLite database path.")
+
     serve_cmd = sub.add_parser("serve", help="Run ThreadingHTTPServer JSON API.")
     serve_cmd.add_argument("--host", type=str, default="0.0.0.0", help="Bind host address.")
     serve_cmd.add_argument("--port", type=int, default=8000, help="Bind port number.")
@@ -82,6 +91,16 @@ def run_cli(argv: Sequence[str] | None = None) -> tuple[int, dict[str, object] |
         finally:
             engine.close()
         return (0 if payload.get("passed") else 1), payload
+
+    if args.command == "shadow-replay":
+        engine = LyoSublimAccumEngine(db_path=args.db_path)
+        try:
+            payload = engine.run_shadow_release_replay(
+                seed=args.seed, batches=args.batches, sample_count=args.samples
+            )
+        finally:
+            engine.close()
+        return (0 if payload.get("audit_chain_verify", {}).get("valid") else 1), payload
 
     if args.command == "serve":
         engine = LyoSublimAccumEngine(db_path=args.db_path)

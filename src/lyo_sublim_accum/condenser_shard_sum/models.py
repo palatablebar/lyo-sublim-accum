@@ -92,10 +92,23 @@ class ShardAccumulatorState:
             "retracted_count": self.retracted_count,
             "sum_vec": self.sum_vec.to_dict(),
             "shard_active_counts": dict(sorted(self.shard_active_counts.items())),
+            # Persisting the bounded ledger lets late retractions survive an
+            # interrupted run without ever exceeding max_ledger_entries.
+            "applied_ledger": {
+                sample_id: [shard_id, q_vec.to_dict()]
+                for sample_id, (shard_id, q_vec) in self.applied_ledger.items()
+            },
         }
 
     @classmethod
     def from_serializable(cls, raw: dict[str, Any]) -> ShardAccumulatorState:
+        ledger_raw = raw.get("applied_ledger") or {}
+        applied_ledger: dict[str, tuple[str, FixedPointVec]] = {}
+        for sample_id, entry in ledger_raw.items():
+            if isinstance(entry, (list, tuple)) and len(entry) == 2:
+                applied_ledger[str(sample_id)] = (
+                    str(entry[0]), FixedPointVec.from_dict(dict(entry[1]))
+                )
         return cls(
             program_version=str(raw.get("program_version", "lyo-v1")),
             generation_id=int(raw.get("generation_id", 1)),
@@ -106,6 +119,8 @@ class ShardAccumulatorState:
             shard_active_counts={
                 str(k): int(v) for k, v in dict(raw.get("shard_active_counts", {})).items()
             },
+            applied_ledger=applied_ledger,
+            max_ledger_entries=max(0, int(raw.get("max_ledger_entries", 4096))),
         )
 
 

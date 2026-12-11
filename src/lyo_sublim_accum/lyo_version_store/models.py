@@ -80,6 +80,8 @@ class RollbackReceipt:
     new_generation_id: int
     restored_checkpoint: SublimCheckpointRecord | None
     reason: str
+    aborted_trial_key: str = ""
+    audit_digest: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -88,4 +90,38 @@ class RollbackReceipt:
             "new_generation_id": self.new_generation_id,
             "restored_checkpoint": self.restored_checkpoint.to_dict() if self.restored_checkpoint else None,
             "reason": self.reason,
+            "aborted_trial_key": self.aborted_trial_key,
+            "audit_digest": self.audit_digest,
+        }
+
+
+@dataclass(frozen=True)
+class ShadowTransitionReceipt:
+    """Atomic receipt for a shadow trial promotion or abort with full evidence."""
+
+    action: str
+    trial_key: str
+    trial_program_version: str
+    previous_program_version: str
+    active_program: LyoProgramVersion
+    new_generation_id: int
+    lock_epoch: int
+    evidence_digest: str
+    reason_codes: tuple[str, ...] = ()
+    metrics: dict[str, Any] = field(default_factory=dict)
+    audit_digest: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "action": self.action,
+            "trial_key": self.trial_key,
+            "trial_program_version": self.trial_program_version,
+            "previous_program_version": self.previous_program_version,
+            "active_program": self.active_program.to_dict(),
+            "new_generation_id": self.new_generation_id,
+            "lock_epoch": self.lock_epoch,
+            "evidence_digest": self.evidence_digest,
+            "reason_codes": list(self.reason_codes),
+            "metrics": dict(self.metrics),
+            "audit_digest": self.audit_digest,
         }

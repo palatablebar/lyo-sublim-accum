@@ -20,17 +20,19 @@ vial_shelf_intake
 sublim_flux_align ──────────────────┐
    │                                │
    ▼                                ▼
-condenser_shard_sum         collapse_risk_gate
-   │          │                     │
-   │          └──────────┬──────────┘
-   │                     ▼
-   │              shelf_ramp_step
-   │                     │
-   └──────────┬──────────┘
-              ▼
-       lyo_version_store
-              │
-              ▼
+condenser_shard_sum ─────────► collapse_risk_gate
+   │                                │
+   └──────────────┬─────────────────┘
+                  ▼
+           shelf_ramp_step
+                  │
+                  ▼
+          shadow_release（在线试行判定/证据）
+                  │
+                  ▼
+   lyo_version_store（程序/提交/检查点/试行/审计链）
+                  │
+                  ▼
    sublim_parity_probe (验证与基准探针)
               │
               ▼
@@ -57,10 +59,20 @@ SQLite 采用 WAL 日志模式，并在写事务入口统一使用 `BEGIN IMMEDI
 2. 激活工艺版本同步向下游 4 个模块传播：`sublim_flux_align` 读取参考基准、`collapse_risk_gate` 读取塌陷上限、`shelf_ramp_step` 读取步长与限幅、`condenser_shard_sum` 绑定代际归属；
 3. 当发生 `rollback` 或版本切换时，事务原子切换激活标记、递增 `lock_epoch`，并在引擎侧重置对应代际的微批累积器。
 
+### 3.3 在线影子试行与系统转正 (`shadow_release`)
+
+在不中断生产的前提下引入“试行程序”通道，解决“冻干中途换保守程序缺在线发布”的痛点：
+
+1. **双通道并行**：`submit_shelf_batch` 对同一原始采样同时驱动两条独立管线——在产管线（当前激活程序的基准/塌陷阈值/斜率参数）与影子管线（试行目标程序）。二者各自持有 `ShardAccumulatorState` / `RampAccumulatorState`，在产管线计算完成后即冻结，影子结果只写入试行状态，故在产摘要、冷凝汇总与搁板斜率逐字节不变。
+2. **负代际命名空间**：试行代际取 `-trial_seq`，与在产正代际在检查点、摘要与审计中天然隔离；`rollback` 与 `promote` 都不复用对方代际。
+3. **判定即凭证**：`ShadowReleaseDecider` 以“在产塌陷阈值下的物理余量 + 每批冷凝汇总偏差 + 每批搁板斜率偏差 + 证据门槛 + 时长预算”生成 `promote/hold/abort` 与 `evidence_digest`；判定随每批结果返回，也可只读预览。
+4. **两条事务路径分离**：`promote_shadow_trial` 与 `abort_shadow_trial` 各自 `BEGIN IMMEDIATE`；`promote` 原子切换激活版本、采用试行定点累积器并写入正代际检查点；`abort` 原子标记中止且不触碰在产。二者均用 `lock_epoch` 乐观锁，并发写冲突抛 `409`。
+5. **审计链**：所有提交、试行开始/转正/中止与回滚都追加到链式 `audit_events`，`event_key` 唯一保证乱序补传/重放不重复，`prev_digest` 链接支持重启续跑后完整校验。
+
 ## 4. 第二阶段演进挂钩
 
 为支持后续在线工艺优化，系统在公开契约中预留了以下非侵入式扩展点：
 
 1. **变长微批动态装箱挂钩**：`IntakeWatermarkPolicy.pack_strategy` 与 `RampAccumulator` 的定点累积接口支持按板层热负荷动态切分微批，在变动批宽下维持相同归约摘要。
-2. **双版本影子工艺灰度与回滚隔离挂钩**：`LyoProgramVersion` 支持扩展 `shadow_mode` 通道，允许在主控工艺运行的同时挂接独立 `generation_id` 的影子累积器进行离线对拍，回滚时互不串扰。
+2. **双版本影子工艺灰度与回滚隔离（已落地）**：`shadow_release` 子包与 `shadow_trials` 表实现在主控工艺运行的同时挂接独立（负）`generation_id` 的影子累积器，转正/回滚互不串扰。
 3. **自适应离群分片降权与增量对账快照挂钩**：`CollapseGateConfig` 预留连续软权重衰减因子接口，`SublimCheckpointRecord` 支持附带分片级增量对账清单以加速长时间干燥周期的断点恢复。
